@@ -29,7 +29,7 @@ from unifi_core.network.managers.connection_manager import (
     response_status,
 )
 
-from tests.network.test_incident_collection_cold import _tls_context
+from tests.network.local_tls import tls_context
 
 HOST = "localhost"
 PRIVATE = "fixture-private-controller-text"
@@ -109,7 +109,7 @@ async def controller(request: pytest.FixtureRequest, tmp_path: Path):
     app = web.Application()
     app.router.add_route("*", "/{tail:.*}", _controller)
     server = TestServer(app, host="127.0.0.1")
-    await server.start_server(ssl=_tls_context(tmp_path))
+    await server.start_server(ssl=tls_context(tmp_path))
     # The loopback fixture serves a throwaway self-signed certificate.
     connection = ConnectionManager(
         configured_host, "fixture-user", "fixture-password", port=server.port, retry_delay=0, verify_ssl=False

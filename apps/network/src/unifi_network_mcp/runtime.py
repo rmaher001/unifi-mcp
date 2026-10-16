@@ -74,6 +74,7 @@ from unifi_core.network.managers.oon_manager import OonManager
 from unifi_core.network.managers.qos_manager import QosManager
 from unifi_core.network.managers.routing_manager import RoutingManager
 from unifi_core.network.managers.stats_manager import StatsManager
+from unifi_core.network.managers.support_file_manager import SupportFileManager
 from unifi_core.network.managers.switch_manager import SwitchManager
 from unifi_core.network.managers.system_manager import SystemManager
 from unifi_core.network.managers.traffic_flow_manager import TrafficFlowManager
@@ -179,6 +180,7 @@ _MANAGER_BUILDERS: dict[str, Callable[[Callable[[str], Any]], Any]] = {
     "network_manager": lambda m: NetworkManager(m("connection_manager")),
     "oon_manager": lambda m: OonManager(m("connection_manager")),
     "switch_manager": lambda m: SwitchManager(m("connection_manager")),
+    "support_file_manager": lambda m: SupportFileManager(m("connection_manager")),
     "system_manager": lambda m: SystemManager(m("connection_manager")),
     "firewall_manager": lambda m: FirewallManager(
         m("connection_manager"),
@@ -483,6 +485,11 @@ def get_switch_manager() -> SwitchManager:
 
 
 @lru_cache
+def get_support_file_manager() -> SupportFileManager:
+    return _MANAGER_BUILDERS["support_file_manager"](_primary)
+
+
+@lru_cache
 def get_system_manager() -> SystemManager:
     return _MANAGER_BUILDERS["system_manager"](_primary)
 
@@ -637,6 +644,7 @@ qos_manager = console_routed_runtime("qos_manager")
 vpn_manager = console_routed_runtime("vpn_manager")
 network_manager = console_routed_runtime("network_manager")
 oon_manager = console_routed_runtime("oon_manager")
+support_file_manager = console_routed_runtime("support_file_manager")
 system_manager = console_routed_runtime("system_manager")
 firewall_manager = console_routed_runtime("firewall_manager")
 gateway_settings_manager = console_routed_runtime("gateway_settings_manager")

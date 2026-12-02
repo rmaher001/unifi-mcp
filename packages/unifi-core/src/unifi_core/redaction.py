@@ -288,10 +288,13 @@ def redact_sensitive_fields(
 
 
 def redaction_marker_paths(obj: Any, *, marker: str = REDACTED, prefix: str = "") -> list[str]:
-    """Return paths whose value is the redaction marker where redaction could have put it.
+    """Return paths whose value is, or carries, the redaction marker where redaction could have put it.
 
-    That is a key named like a secret anywhere, or any key inside an
-    ``actions`` list (see ``_ACTIONS_KEY``).
+    A marker standing alone counts under a key named like a secret anywhere,
+    under any key inside an ``actions`` list (see ``_ACTIONS_KEY``), or as the
+    ``value`` of a ``{name, value}`` pair (a webhook header). A marker inside a
+    longer string counts under any key: redaction puts it inside URLs (a hidden
+    query value or userinfo), and echoing that URL back would store the marker.
     """
     return _marker_paths(obj, marker, prefix, in_actions=False)
 
@@ -302,7 +305,11 @@ def _marker_paths(obj: Any, marker: str, prefix: str, *, in_actions: bool) -> li
         for key, value in obj.items():
             key_text = str(key)
             path = f"{prefix}.{key_text}" if prefix else key_text
-            if value == marker and (in_actions or is_sensitive_key(key_text)):
+            if value == marker and (
+                in_actions or is_sensitive_key(key_text) or (key_text == "value" and "name" in obj)
+            ):
+                paths.append(path)
+            elif isinstance(value, str) and value != marker and marker in value:
                 paths.append(path)
             child_in_actions = in_actions or (
                 key_text == _ACTIONS_KEY

@@ -10,6 +10,7 @@ from pydantic import Field, ValidationError
 from unifi_core.core_model import CoreModel, describe_validation_failure
 from unifi_core.drive.managers.connection_manager import DriveWriteNotSent, DriveWriteOutcomeUnknown
 from unifi_core.operation_gate import ControllerBusyError, WriteRequestTimeout
+from unifi_core.protect.models.alarm_rules import redact_alarm_rule_secrets
 from unifi_core.redaction import collect_secret_values, redact_sensitive_fields, scrub_secret_values
 from unifi_core.targeting import PREVIEW_REFUSAL_CODE
 
@@ -255,8 +256,11 @@ async def post_action(request: Request, tool_name: str, body: ActionIn) -> dict:
         )
         redact_sensitive = request.app.state.config.policy.response.redact_sensitive_fields
         if isinstance(result, actions_svc.MutationPreview):
+            # An alarm rule preview carries webhook credentials inside URLs and
+            # header values, where key-name redaction cannot see them.
+            redact = redact_alarm_rule_secrets if tool_name.startswith("protect_alarm_") else redact_sensitive_fields
             shaped = {
-                **redact_sensitive_fields(result.payload, redact_sensitive=redact_sensitive),
+                **redact(result.payload, redact_sensitive=redact_sensitive),
                 **result.confirmation,
             }
         elif isinstance(result, ShapedReadResult):

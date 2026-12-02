@@ -31,6 +31,7 @@ from __future__ import annotations
 from typing import Any
 
 import strawberry
+from unifi_core.protect.models.alarm_rules import redact_alarm_rule_secrets
 
 
 def _get(obj: Any, key: str, default: Any = None) -> Any:
@@ -225,11 +226,12 @@ class AlarmRule:
         return {"kind": kind, "primary_key": "id", "display_columns": ["title"]}
 
     @classmethod
-    def from_manager_output(cls, obj: Any) -> "AlarmRule":
+    def from_manager_output(cls, obj: Any, *, redact_sensitive: bool = True) -> "AlarmRule":
         source = obj
         if not isinstance(source, dict) and hasattr(obj, "model_dump"):
             source = obj.model_dump()
         if isinstance(source, dict):
+            source = redact_alarm_rule_secrets(source, redact_sensitive=redact_sensitive)
             inst = cls(
                 id=source.get("id"),
                 title=source.get("title"),
@@ -286,7 +288,8 @@ class AlarmRuleList:
         return {"kind": kind}
 
     @classmethod
-    def from_manager_output(cls, obj: Any) -> "AlarmRuleList":
+    def from_manager_output(cls, obj: Any, *, redact_sensitive: bool = True) -> "AlarmRuleList":
+        obj = redact_alarm_rule_secrets(obj, redact_sensitive=redact_sensitive)
         if isinstance(obj, dict):
             inst = cls(
                 rules=obj.get("rules") or [],

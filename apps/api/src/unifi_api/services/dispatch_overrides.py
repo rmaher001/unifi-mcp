@@ -664,6 +664,15 @@ def _alarm_facade_result(result: Any, _args: dict[str, Any], _manager: Any) -> d
     return out
 
 
+def _alarm_rule_list_result(result: Any, _args: dict[str, Any], _manager: Any) -> dict[str, Any]:
+    if not (
+        isinstance(result, tuple) and len(result) == 2 and isinstance(result[0], list) and isinstance(result[1], bool)
+    ):
+        raise ValueError("Alarm facade returned an invalid rule list result")
+    rules, complete = result
+    return _alarm_facade_result(({"rules": rules, "count": len(rules)}, complete), _args, _manager)
+
+
 def _alarm_profile_list_result(result: Any, _args: dict[str, Any], _manager: Any) -> dict[str, Any]:
     if not (
         isinstance(result, tuple) and len(result) == 2 and isinstance(result[0], list) and isinstance(result[1], bool)
@@ -1848,6 +1857,8 @@ DISPATCH_RESULT_ADAPTERS: dict[str, ResultAdapter] = {
     "protect_get_snapshot": _snapshot_result,
     "protect_recent_events": _recent_events_result,
     "protect_alarm_list_profiles": _alarm_profile_list_result,
+    "protect_alarm_list_rules": _alarm_rule_list_result,
+    "protect_alarm_get_rule": _alarm_facade_result,
     "protect_alarm_create_rule": _alarm_facade_result,
     "protect_alarm_update_rule": _alarm_facade_result,
     "protect_alarm_delete_rule": _alarm_facade_result,

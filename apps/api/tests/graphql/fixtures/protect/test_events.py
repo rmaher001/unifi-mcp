@@ -480,3 +480,41 @@ async def test_protect_alarm_get_catalog_passes_filters(tmp_path, monkeypatch):
     assert body.get("errors") is None, body
     assert body["data"]["protect"]["alarmCatalog"]["triggers"] == []
     facade.list_catalog.assert_awaited_once_with(search="webhook", include_schemas=True)
+
+
+_HOOK_SECRET = "s3cr3t-shared-key-value"
+_WEBHOOK_RULE = {
+    "id": "rule1",
+    "title": "Vehicle Arrival Rule",
+    "enabled": True,
+    "actions": [
+        {
+            "action_id": "protect:webhook",
+            "data": {
+                "url": f"https://receiver.example.test/hook?key={_HOOK_SECRET}",
+                "headers": [{"name": "X-Key", "value": _HOOK_SECRET}],
+                "auth": {"variant": "bearer", "token": _HOOK_SECRET},
+            },
+        }
+    ],
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method", "result", "query"),
+    [
+        ("list_rules", ([_WEBHOOK_RULE], True), 'alarmRules(controller: "{cid}") {{ count rules }}'),
+        ("get_rule", (_WEBHOOK_RULE, True), 'alarmRule(controller: "{cid}", id: "rule1") {{ id actions }}'),
+    ],
+)
+async def test_protect_alarm_rules_never_return_webhook_secrets(tmp_path, monkeypatch, method, result, query):
+    monkeypatch.setenv("UNIFI_API_DB_KEY", "k")
+    app, key, cid = await bootstrap(tmp_path, product="protect")
+    stub_managers(monkeypatch, {("protect", "alarm_facade", method): result})
+
+    body = await graphql_query(app, key, "{ protect { " + query.format(cid=cid) + " } }")
+
+    assert body.get("errors") is None, body
+    assert "receiver.example.test" in repr(body)
+    assert _HOOK_SECRET not in repr(body)

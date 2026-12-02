@@ -1390,3 +1390,84 @@ async def test_action_endpoint_refuses_a_traffic_flow_result_that_is_not_a_page(
     assert response.status_code == 500, response.text
     assert response.json()["detail"]["kind"] == "serializer_contract_error"
     await app.state.engine.dispose()
+
+
+_HOOK_SECRET = "s3cr3t-shared-key-value"
+_WEBHOOK_RULE = {
+    "id": "019e9f9d-59a1-7ee3-8921-27f84a0086ea",
+    "title": "Vehicle Arrival Rule",
+    "enabled": True,
+    "triggers": [{"trigger_id": "protect:objects.package", "data": {}}],
+    "actions": [
+        {
+            "action_id": "protect:webhook",
+            "data": {
+                "url": f"https://receiver.example.test/hook?key={_HOOK_SECRET}",
+                "headers": [{"name": "X-Key", "value": _HOOK_SECRET}],
+            },
+        }
+    ],
+    "scope": {"mode": "include", "data": {"scope_all_cameras": ["ALL_ITEMS"]}},
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("tool", "args", "confirm"),
+    [
+        ("protect_alarm_list_rules", {}, False),
+        ("protect_alarm_get_rule", {"rule_id": _WEBHOOK_RULE["id"]}, False),
+        ("protect_alarm_update_rule", {"rule_id": _WEBHOOK_RULE["id"], "fields": {"title": "New"}}, True),
+        ("protect_alarm_create_rule", {"body": _WEBHOOK_RULE}, False),
+        ("protect_alarm_create_rule", {"body": _WEBHOOK_RULE}, True),
+    ],
+)
+async def test_action_endpoint_alarm_rules_never_return_webhook_secrets(tmp_path, monkeypatch, tool, args, confirm):
+    monkeypatch.setenv("UNIFI_API_DB_KEY", "k")
+    app, key, cid = await _bootstrap(tmp_path, product_kinds="protect", scopes="admin")
+
+    manager = MagicMock()
+    manager.list_rules = AsyncMock(return_value=([_WEBHOOK_RULE], True))
+    manager.get_rule = AsyncMock(return_value=(_WEBHOOK_RULE, True))
+    manager.update_rule = AsyncMock(return_value=(_WEBHOOK_RULE, True))
+    manager.create_rule = AsyncMock(return_value=(_WEBHOOK_RULE, True))
+    factory = MagicMock()
+    factory.get_domain_manager = AsyncMock(return_value=manager)
+    app.state.manager_factory = factory
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(
+            f"/v1/actions/{tool}",
+            headers={"Authorization": f"Bearer {key}"},
+            json={"site": "default", "controller": cid, "args": args, "confirm": confirm},
+        )
+
+    assert response.status_code == 200, response.text
+    assert _HOOK_SECRET not in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("complete", [True, False])
+async def test_action_endpoint_alarm_list_rules_returns_rules_and_count(tmp_path, monkeypatch, complete):
+    monkeypatch.setenv("UNIFI_API_DB_KEY", "k")
+    app, key, cid = await _bootstrap(tmp_path, product_kinds="protect", scopes="admin")
+
+    rule = {"id": "rule-1", "title": "Package Rule", "enabled": True}
+    manager = MagicMock()
+    manager.list_rules = AsyncMock(return_value=([rule], complete))
+    factory = MagicMock()
+    factory.get_domain_manager = AsyncMock(return_value=manager)
+    app.state.manager_factory = factory
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        response = await client.post(
+            "/v1/actions/protect_alarm_list_rules",
+            headers={"Authorization": f"Bearer {key}"},
+            json={"site": "default", "controller": cid, "args": {}, "confirm": False},
+        )
+
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data["rules"] == [rule]
+    assert data["count"] == 1
+    assert ("_meta" in data) is not complete

@@ -211,13 +211,21 @@ def redact_sensitive_fields(
 
 
 def redaction_marker_paths(obj: Any, *, marker: str = REDACTED, prefix: str = "") -> list[str]:
-    """Return sensitive-key paths whose value is the redaction marker."""
+    """Return the paths whose value is, or carries, the redaction marker.
+
+    A marker standing alone counts under a sensitive key, or as the ``value``
+    of a ``{name, value}`` pair (a webhook header). A marker inside a longer
+    string counts under any key: redaction puts it inside URLs (a hidden query
+    value or userinfo), and echoing that URL back would store the marker.
+    """
     paths: list[str] = []
     if isinstance(obj, Mapping):
         for key, value in obj.items():
             key_text = str(key)
             path = f"{prefix}.{key_text}" if prefix else key_text
-            if value == marker and is_sensitive_key(key_text):
+            if value == marker and (is_sensitive_key(key_text) or (key_text == "value" and "name" in obj)):
+                paths.append(path)
+            elif isinstance(value, str) and value != marker and marker in value:
                 paths.append(path)
             paths.extend(redaction_marker_paths(value, marker=marker, prefix=path))
     elif isinstance(obj, Sequence) and not isinstance(obj, (str, bytes, bytearray)):

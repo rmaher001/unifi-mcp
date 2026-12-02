@@ -477,3 +477,72 @@ def test_fire_webhook_description_tells_its_id_from_a_catalog_trigger_id():
     assert "data.webhook" in field
     assert "protect_alarm_get_catalog" in field
     assert "not a catalog trigger_id" in tool["description"]
+
+
+_SECRET = "s3cr3t-shared-key-value"
+_WEBHOOK_RULE = {
+    "id": "019e9f9d-59a1-7ee3-8921-27f84a0086ea",
+    "title": "Vehicle Arrival Rule",
+    "actions": [
+        {
+            "action_id": "protect:webhook",
+            "data": {
+                "url": f"https://receiver.example.test/hook?key={_SECRET}",
+                "headers": [{"name": "X-Key", "value": _SECRET}],
+                "auth": {"variant": "bearer", "token": _SECRET},
+            },
+        }
+    ],
+}
+
+
+def _webhook_facade():
+    facade = MagicMock()
+    facade.list_rules = AsyncMock(return_value=([_WEBHOOK_RULE], True))
+    facade.get_rule = AsyncMock(return_value=(_WEBHOOK_RULE, True))
+    facade.update_rule = AsyncMock(return_value=(_WEBHOOK_RULE, True))
+    facade.create_rule = AsyncMock(return_value=(_WEBHOOK_RULE, True))
+    return facade
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda alarm: alarm.protect_alarm_list_rules(),
+        lambda alarm: alarm.protect_alarm_get_rule(rule_id=_WEBHOOK_RULE["id"]),
+        lambda alarm: alarm.protect_alarm_update_rule(rule_id=_WEBHOOK_RULE["id"], fields={"title": "New"}),
+        lambda alarm: alarm.protect_alarm_update_rule(
+            rule_id=_WEBHOOK_RULE["id"], fields={"actions": _WEBHOOK_RULE["actions"]}
+        ),
+        lambda alarm: alarm.protect_alarm_update_rule(
+            rule_id=_WEBHOOK_RULE["id"], fields={"title": "New"}, confirm=True
+        ),
+        lambda alarm: alarm.protect_alarm_create_rule(body=_WEBHOOK_RULE),
+        lambda alarm: alarm.protect_alarm_create_rule(body=_WEBHOOK_RULE, confirm=True),
+    ],
+)
+async def test_rule_outputs_never_carry_webhook_secrets(call):
+    from unifi_protect_mcp.tools import alarm
+
+    with (
+        patch("unifi_protect_mcp.tools.alarm.alarm_facade", _webhook_facade()),
+        patch("unifi_protect_mcp.tools.alarm.should_redact_sensitive_fields", return_value=True),
+    ):
+        result = await call(alarm)
+
+    assert result.get("success", True) is not False, result
+    assert _SECRET not in repr(result)
+
+
+@pytest.mark.asyncio
+async def test_rule_outputs_pass_through_when_redaction_is_disabled():
+    from unifi_protect_mcp.tools import alarm
+
+    with (
+        patch("unifi_protect_mcp.tools.alarm.alarm_facade", _webhook_facade()),
+        patch("unifi_protect_mcp.tools.alarm.should_redact_sensitive_fields", return_value=False),
+    ):
+        result = await alarm.protect_alarm_get_rule(rule_id=_WEBHOOK_RULE["id"])
+
+    assert result["data"] == _WEBHOOK_RULE

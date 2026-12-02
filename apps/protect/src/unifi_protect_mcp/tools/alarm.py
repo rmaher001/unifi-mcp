@@ -29,12 +29,13 @@ from unifi_core.protect.models._actions import (
     AlarmUpdateRuleInput,
 )
 from unifi_core.protect.models._validators import require_non_empty_actions
+from unifi_core.protect.models.alarm_rules import redact_alarm_rule_secrets
 from unifi_core.protect.models.alarms import (
     profile_from_controller,
     profile_list_from_controller,
     status_from_controller,
 )
-from unifi_protect_mcp.runtime import alarm_facade, server
+from unifi_protect_mcp.runtime import alarm_facade, server, should_redact_sensitive_fields
 
 logger = logging.getLogger(__name__)
 
@@ -66,6 +67,11 @@ def _with_alarm_coverage_meta(
 _BLANK_PROFILE_ID_ERROR = (
     "Invalid input: profile_id must not be blank. Pass a profile id from protect_alarm_list_profiles, or omit it."
 )
+
+
+def _redacted(payload: Dict[str, Any]) -> Dict[str, Any]:
+    """Hide webhook credentials in a response that carries alarm rules."""
+    return redact_alarm_rule_secrets(payload, redact_sensitive=should_redact_sensitive_fields())
 
 
 def _is_blank(profile_id: Optional[str]) -> bool:
@@ -363,7 +369,9 @@ async def protect_alarm_list_rules() -> Dict[str, Any]:
     logger.info("protect_alarm_list_rules tool called")
     try:
         rules, complete = await alarm_facade.list_rules()
-        return _with_alarm_coverage_meta({"success": True, "data": {"rules": rules, "count": len(rules)}}, complete)
+        return _redacted(
+            _with_alarm_coverage_meta({"success": True, "data": {"rules": rules, "count": len(rules)}}, complete)
+        )
     except Exception as e:
         logger.error("Error listing alarm rules: %s", e, exc_info=True)
         return {"success": False, "error": f"Failed to list alarm rules: {e}"}
@@ -391,7 +399,7 @@ async def protect_alarm_get_rule(
         except ValidationError as e:
             return {"success": False, "error": f"Invalid input: {e.errors()[0]['msg']}"}
         rule, complete = await alarm_facade.get_rule(rule_id)
-        return _with_alarm_coverage_meta({"success": True, "data": rule}, complete)
+        return _redacted(_with_alarm_coverage_meta({"success": True, "data": rule}, complete))
     except (UniFiNotFoundError, ValueError) as e:
         return {"success": False, "error": str(e)}
     except Exception as e:
@@ -442,16 +450,18 @@ async def protect_alarm_update_rule(
 
         if not confirm:
             current, complete = await alarm_facade.get_rule(rule_id)
-            return update_preview(
-                resource_type="alarm_rule",
-                resource_id=rule_id,
-                resource_name=current.get("title") or rule_id,
-                current_state={key: current.get(key) for key in field_data},
-                updates=field_data,
+            return _redacted(
+                update_preview(
+                    resource_type="alarm_rule",
+                    resource_id=rule_id,
+                    resource_name=current.get("title") or rule_id,
+                    current_state={key: current.get(key) for key in field_data},
+                    updates=field_data,
+                )
             )
 
         result, complete = await alarm_facade.update_rule(rule_id, field_data)
-        return _with_alarm_coverage_meta({"success": True, "data": result}, complete)
+        return _redacted(_with_alarm_coverage_meta({"success": True, "data": result}, complete))
     except (UniFiNotFoundError, ValueError, TypeError) as e:
         return {"success": False, "error": str(e)}
     except Exception as e:
@@ -496,17 +506,19 @@ async def protect_alarm_create_rule(
             return {"success": False, "error": f"Invalid input: {e.errors()[0]['msg']}"}
         require_non_empty_actions(body.get("actions"))
         if not confirm:
-            return preview_response(
-                action="create",
-                resource_type="alarm_rule",
-                resource_id=body.get("id") or "<server-assigned>",
-                current_state={},
-                proposed_changes=body,
-                resource_name=body.get("title") or "new alarm rule",
+            return _redacted(
+                preview_response(
+                    action="create",
+                    resource_type="alarm_rule",
+                    resource_id=body.get("id") or "<server-assigned>",
+                    current_state={},
+                    proposed_changes=body,
+                    resource_name=body.get("title") or "new alarm rule",
+                )
             )
 
         result, complete = await alarm_facade.create_rule(body)
-        return _with_alarm_coverage_meta({"success": True, "data": result}, complete)
+        return _redacted(_with_alarm_coverage_meta({"success": True, "data": result}, complete))
     except (UniFiNotFoundError, ValueError, TypeError) as e:
         return {"success": False, "error": str(e)}
     except Exception as e:

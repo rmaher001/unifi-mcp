@@ -14,6 +14,8 @@ method and this serializer projects the resulting acknowledgement.
 
 from typing import Any
 
+from unifi_core.protect.models.alarm_rules import redact_alarm_rule_secrets
+
 from unifi_api.serializers._base import RenderKind, Serializer, register_serializer
 
 
@@ -37,6 +39,11 @@ class AlarmMutationAckSerializer(Serializer):
     """
 
     kind = RenderKind.DETAIL
+
+    def _redact(self, data: Any, *, redact_sensitive: bool = True) -> Any:
+        # Rule CRUD echoes the rule, whose webhook credentials sit inside URLs
+        # and header values where key-name redaction cannot see them.
+        return redact_alarm_rule_secrets(data, redact_sensitive=redact_sensitive)
 
     @staticmethod
     def serialize(obj: Any) -> dict:

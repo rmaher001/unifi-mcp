@@ -212,6 +212,20 @@ def test_redaction_marker_paths_reports_only_sensitive_marker_values() -> None:
     assert redaction_marker_paths(payload) == ["update_data.x_passphrase", "update_data.nested[0].community"]
 
 
+def test_redaction_marker_paths_reports_a_marker_inside_a_url() -> None:
+    # Alarm rule redaction hides a webhook's query value inside its URL; echoing
+    # that URL back must not store the marker as the real key.
+    payload = {"actions": [{"data": {"url": f"https://receiver.example.test/hook?key={REDACTED}"}}]}
+
+    assert redaction_marker_paths(payload) == ["actions[0].data.url"]
+
+
+def test_redaction_marker_paths_reports_a_redacted_name_value_pair() -> None:
+    payload = {"headers": [{"name": "X-Hook-Key", "value": REDACTED}], "label": {"value": REDACTED}}
+
+    assert redaction_marker_paths(payload) == ["headers[0].value"]
+
+
 # ---------------------------------------------------------------------------
 # Value scrubbing (error paths)
 # ---------------------------------------------------------------------------

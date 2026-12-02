@@ -11,9 +11,13 @@ Read-only: no create/update/delete here, so ``MUTABLE_FIELDS = frozenset()``.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from typing import Any, Optional
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from pydantic import BaseModel, Field
+
+from unifi_core.redaction import REDACTED, redact_sensitive_fields
 
 
 def _get(obj: Any, key: str, default: Any = None) -> Any:
@@ -357,3 +361,77 @@ ALARM_RULE_MUTABLE_FIELDS: frozenset[str] = frozenset()
 ALARM_RULE_READ_ONLY_FIELDS: frozenset[str] = frozenset(AlarmRule.model_fields.keys())
 # Alias required by the model-symmetry test harness — read-only model pattern.
 MUTABLE_FIELDS = ALARM_RULE_MUTABLE_FIELDS
+
+
+# Webhook actions whose whole URL is the credential (the secret is a path
+# segment). The id is the Alarm Manager catalog's Slack action.
+_SECRET_URL_ACTION_IDS = frozenset({"protect:webhook.slack"})
+
+
+def _redact_url(url: str, marker: str) -> str:
+    """Hide everything in a URL that can carry a credential; keep scheme, host, path and query names.
+
+    Userinfo (a password, or a token used as the user name), every query value,
+    a query name standing alone (``?<token>``), ``;`` path parameters and the
+    fragment are hidden. A URL that cannot be parsed, or that carries userinfo
+    without ``//`` (so no host can be told apart from it), is hidden whole.
+    """
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return marker
+    if not parts.netloc and "@" in url:
+        return marker
+    netloc = parts.netloc
+    if "@" in netloc:
+        netloc = f"{marker}@{netloc.rpartition('@')[2]}"
+    path = parts.path
+    if ";" in path:
+        path = f"{path.partition(';')[0]};{marker}"
+    query = parts.query
+    if query:
+        pairs = parse_qsl(query, keep_blank_values=True)
+        query = urlencode([(name, marker) if value else (marker, "") for name, value in pairs], safe="*")
+    fragment = marker if parts.fragment else ""
+    return urlunsplit((parts.scheme, netloc, path, query, fragment))
+
+
+def _redact_action_data(data: Mapping[str, Any], action_id: Any, marker: str) -> dict[str, Any]:
+    out = dict(data)
+    url = out.get("url")
+    if isinstance(url, str) and url:
+        out["url"] = marker if action_id in _SECRET_URL_ACTION_IDS else _redact_url(url, marker)
+    headers = out.get("headers")
+    if isinstance(headers, Sequence) and not isinstance(headers, (str, bytes)):
+        out["headers"] = [
+            {**header, "value": marker} if isinstance(header, Mapping) and header.get("value") else header
+            for header in headers
+        ]
+    return out
+
+
+def _redact_webhook_actions(obj: Any, marker: str) -> Any:
+    if isinstance(obj, Mapping):
+        out = {key: _redact_webhook_actions(value, marker) for key, value in obj.items()}
+        data = out.get("data")
+        if "action_id" in out and isinstance(data, Mapping):
+            out["data"] = _redact_action_data(data, out.get("action_id"), marker)
+        return out
+    if isinstance(obj, Sequence) and not isinstance(obj, (str, bytes, bytearray)):
+        return [_redact_webhook_actions(value, marker) for value in obj]
+    return obj
+
+
+def redact_alarm_rule_secrets(obj: Any, *, redact_sensitive: bool = True, marker: str = REDACTED) -> Any:
+    """Return a copy of alarm rule output with webhook credentials hidden.
+
+    A Custom Webhook action can authenticate with a key in its URL query, a
+    password in its URL userinfo, a custom header value, or Basic/Bearer
+    ``auth``; a Slack action's whole URL is the credential. Key-name redaction
+    cannot see into a URL or a ``{name, value}`` header, so those are hidden
+    here, then the shared vocabulary handles ``auth``/``password``/``token``.
+    Works on a single rule or on any response wrapping rules.
+    """
+    if not redact_sensitive:
+        return obj
+    return redact_sensitive_fields(_redact_webhook_actions(obj, marker), marker=marker)

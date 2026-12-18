@@ -12,8 +12,6 @@ from aiounifi.errors import AiounifiException
 
 from unifi_core.write_verification import WriteVerificationResult
 
-from unifi_core.write_verification import WriteVerificationResult
-
 MAC = "aa:bb:cc:dd:ee:ff"
 CURRENT = [
     {"port_idx": 1, "name": "uplink", "portconf_id": "trunk"},
